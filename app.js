@@ -63,7 +63,7 @@ const DEFAULT_PARAMS = {
   bpjsJhtPct: 2,
   bpjsJpPct: 1,
   pph21Pct: 0,
-  gasUrl: ""
+  gasUrl: "https://script.google.com/macros/s/AKfycbwVv9BmJU2aR869rtZ2BUKEu5CZboVB0xRAF0dv8Q00h3cIXXFcAjWclHNWJoElaJf9/exec"
 };
 
 const DEFAULT_LIBUR = [
@@ -72,6 +72,7 @@ const DEFAULT_LIBUR = [
 
 let umkMap = { ...DEFAULT_UMK, ...(JSON.parse(localStorage.getItem("ap_id_umkMap")) || {}) };
 let params = { ...DEFAULT_PARAMS, ...(JSON.parse(localStorage.getItem("ap_id_params")) || {}) };
+if (!params.gasUrl) params.gasUrl = DEFAULT_PARAMS.gasUrl;
 let liburNasional = JSON.parse(localStorage.getItem("ap_id_libur")) || [...DEFAULT_LIBUR];
 let periodeAktif = localStorage.getItem("ap_id_periode") || "2026-12";
 let rawRecords = JSON.parse(localStorage.getItem("ap_id_records")) || [];
@@ -508,7 +509,6 @@ function renderAllTables() {
   renderDetailTable(calculated);
 }
 
-// ==================== SLIP GAJI LENGKAP (PENDAPATAN + POTONGAN + CETAK PDF) ====================
 function getDefaultSlipDeductions(s) {
   const saved = slipOverrides[s.personKey];
   if (saved) return { ...saved };
@@ -547,7 +547,6 @@ function openSlipGaji(summaryIndex) {
       <div class="col-span-2"><span class="text-slate-500">Kehadiran:</span> <strong>${s.hariHadir}</strong> hari hadir, <strong>${s.hariIzinAlpha}</strong> izin/sakit/alpha</div>
     </div>
 
-    <!-- Rincian Pendapatan -->
     <div class="border border-slate-200 rounded-xl overflow-hidden">
       <div class="bg-slate-100 px-4 py-2 font-bold text-slate-700 uppercase">A. Penerimaan / Pendapatan</div>
       <div class="divide-y divide-slate-100">
@@ -561,7 +560,6 @@ function openSlipGaji(summaryIndex) {
       </div>
     </div>
 
-    <!-- Rincian Potongan (Dapat Diedit Sebelum Cetak PDF) -->
     <div class="border border-rose-200 rounded-xl overflow-hidden">
       <div class="bg-rose-50 px-4 py-2 font-bold text-rose-900 uppercase flex justify-between items-center">
         <span>B. Potongan Pajak, BPJS &amp; Lainnya</span>
@@ -599,13 +597,11 @@ function openSlipGaji(summaryIndex) {
       </div>
     </div>
 
-    <!-- Take Home Pay -->
     <div class="flex justify-between items-center px-4 py-3.5 rounded-xl bg-blue-900 text-white text-sm font-bold">
       <span>TAKE HOME PAY / GAJI BERSIH DITERIMA (A - B)</span>
       <span id="slip-net-pay" class="text-base tabular-nums">Rp0</span>
     </div>
 
-    <!-- Kolom Tanda Tangan untuk Cetak PDF -->
     <div class="grid grid-cols-2 gap-6 pt-6 text-center text-slate-600">
       <div>
         <div>Disetujui Oleh,</div>
@@ -1154,10 +1150,16 @@ function updateSyncBanner() {
 }
 
 function saveGasUrl() {
-  params.gasUrl = document.getElementById("cfg-gas-url").value.trim();
+  const inputEl = document.getElementById("cfg-gas-url");
+  const url = inputEl ? inputEl.value.trim() : "";
+  if (!url) {
+    alert("Silakan tempelkan URL Web App Google Apps Script terlebih dahulu.");
+    return;
+  }
+  params.gasUrl = url;
   localStorage.setItem("ap_id_params", JSON.stringify(params));
   updateSyncBanner();
-  if (params.gasUrl) fetchFromGoogleSheets();
+  fetchFromGoogleSheets();
 }
 
 async function fetchFromGoogleSheets() {
