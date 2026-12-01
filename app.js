@@ -59,6 +59,10 @@ const DEFAULT_PARAMS = {
   tarifCrewRitase: 50000,
   insentifMitra: 1500000,
   maxIzinInsentif: 3,
+  bpjsKesPct: 1,
+  bpjsJhtPct: 2,
+  bpjsJpPct: 1,
+  pph21Pct: 0,
   gasUrl: ""
 };
 
@@ -71,7 +75,9 @@ let params = { ...DEFAULT_PARAMS, ...(JSON.parse(localStorage.getItem("ap_id_par
 let liburNasional = JSON.parse(localStorage.getItem("ap_id_libur")) || [...DEFAULT_LIBUR];
 let periodeAktif = localStorage.getItem("ap_id_periode") || "2026-12";
 let rawRecords = JSON.parse(localStorage.getItem("ap_id_records")) || [];
+let slipOverrides = JSON.parse(localStorage.getItem("ap_id_slip_overrides")) || {};
 let currentDetailPage = 1;
+let activeSlipSummary = null;
 const DETAIL_PAGE_SIZE = 100;
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -177,8 +183,7 @@ function hitungLemburDisnaker(upahDasar, jamLibur, polaHari = 6) {
   if (jam <= 0 || !upahDasar) return 0;
   const tarifPerJam = upahDasar / 173;
   let pengali = 0;
-  const maxJam = Number(polaHari) === 5 ? 12 : 12;
-  const efektifJam = Math.min(jam, maxJam);
+  const efektifJam = Math.min(jam, 12);
 
   for (let i = 1; i <= Math.ceil(efektifJam); i++) {
     const porsi = Math.min(1, Math.max(0, efektifJam - (i - 1)));
@@ -275,13 +280,11 @@ function calculateSingleRow(row) {
     };
   }
 
-  // Uang makan: Rp20.000 normal, Rp40.000 jika kehadiran > 9 jam kerja karena lembur / masuk libur nasional
   const isHariMakanLembur = durasiJam > 9 || jamLemburLibur > 0;
   uangMakan = isHariMakanLembur ? Number(params.makanLembur || 40000) : Number(params.makanNormal || 20000);
   uangTransport = Number(params.transportHadir || 25000);
 
   if (isStruktural) {
-    // Struktural: UMK / Gaji Pokok & Tunjangan Jabatan bersifat bulanan tetap (tidak dikalikan per baris absen)
     upahHarian = 0;
     if (durasiJam > params.jamNormalPKWT) {
       jamLembur = +(durasiJam - params.jamNormalPKWT).toFixed(2);
@@ -344,6 +347,7 @@ function buildSummaryData(calculatedRows) {
     const key = `${r.nik}||${r.nama}`;
     if (!map.has(key)) {
       map.set(key, {
+        personKey: key,
         nik: r.nik,
         nama: r.nama,
         kategori: r.kategori,
@@ -388,7 +392,6 @@ function buildSummaryData(calculatedRows) {
     item.totalUangTransport += r.uangTransport;
 
     if (isStruktural) {
-      // Untuk Struktural: UMK / Gaji Pokok & Tunjangan Jabatan diambil 1x bulanan (tidak ikut bertambah tiap absen)
       if (Number(r.dasarUpah || 0) > 0) {
         item.dasarUpah = Number(r.dasarUpah);
         item.isManualUmk = Boolean(r.isManualUmk);
@@ -505,12 +508,33 @@ function renderAllTables() {
   renderDetailTable(calculated);
 }
 
+// ==================== SLIP GAJI LENGKAP (PENDAPATAN + POTONGAN + CETAK PDF) ====================
+function getDefaultSlipDeductions(s) {
+  const saved = slipOverrides[s.personKey];
+  if (saved) return { ...saved };
+
+  const dasarBpjs = Number(s.dasarUpah || s.totalUpahPokok || 0);
+  const bruto = Number(s.grandTotal || 0);
+  return {
+    bpjsKes: Math.round(dasarBpjs * (Number(params.bpjsKesPct || 0) / 100)),
+    bpjsJht: Math.round(dasarBpjs * (Number(params.bpjsJhtPct || 0) / 100)),
+    bpjsJp: Math.round(dasarBpjs * (Number(params.bpjsJpPct || 0) / 100)),
+    pph21: Math.round(bruto * (Number(params.pph21Pct || 0) / 100)),
+    ppn: 0,
+    potonganLainKet: "Kasbon / Koperasi / Lainnya",
+    potonganLain: 0
+  };
+}
+
 function openSlipGaji(summaryIndex) {
   const filtered = getFilteredRecords();
   const calculated = filtered.map(calculateSingleRow);
   const summaryList = buildSummaryData(calculated);
   const s = summaryList[summaryIndex];
   if (!s) return;
+
+  activeSlipSummary = s;
+  const ded = getDefaultSlipDeductions(s);
 
   document.getElementById("slip-periode-text").textContent = `Periode: ${periodeAktif} • Dicetak: ${new Date().toLocaleDateString("id-ID")}`;
   document.getElementById("slip-body").innerHTML = `
@@ -523,24 +547,124 @@ function openSlipGaji(summaryIndex) {
       <div class="col-span-2"><span class="text-slate-500">Kehadiran:</span> <strong>${s.hariHadir}</strong> hari hadir, <strong>${s.hariIzinAlpha}</strong> izin/sakit/alpha</div>
     </div>
 
-    <div class="border border-slate-200 rounded-xl divide-y divide-slate-100">
-      <div class="flex justify-between px-4 py-2.5"><span>Upah Pokok / Ritase</span><strong class="tabular-nums">${formatRupiah(s.totalUpahPokok)}</strong></div>
-      <div class="flex justify-between px-4 py-2.5"><span>Lembur Reguler (${s.totalJamLembur} jam) &amp; Libur Disnaker (${s.totalJamLemburLibur} jam)</span><strong class="text-amber-700 tabular-nums">${formatRupiah(s.totalUangLembur)}</strong></div>
-      <div class="flex justify-between px-4 py-2.5"><span>Uang Makan (${s.hariMakanNormal} hr @ ${formatRupiah(params.makanNormal)} + ${s.hariMakanLembur} hr lembur @ ${formatRupiah(params.makanLembur)})</span><strong class="tabular-nums">${formatRupiah(s.totalUangMakan)}</strong></div>
-      <div class="flex justify-between px-4 py-2.5"><span>Uang Transport (${s.hariHadir} hr @ ${formatRupiah(params.transportHadir)})</span><strong class="tabular-nums">${formatRupiah(s.totalUangTransport)}</strong></div>
-      <div class="flex justify-between px-4 py-2.5"><span>Tunjangan Jabatan</span><strong class="text-indigo-700 tabular-nums">${formatRupiah(s.totalTunjanganJabatan)}</strong></div>
-      <div class="flex justify-between px-4 py-2.5"><span>Insentif Pengganti UMK</span><strong class="text-emerald-700 tabular-nums">${formatRupiah(s.insentifUMK)}</strong></div>
-      <div class="flex justify-between px-4 py-3 bg-blue-50 text-sm font-bold text-blue-950"><span>TOTAL DITERIMA</span><span class="tabular-nums">${formatRupiah(s.grandTotal)}</span></div>
+    <!-- Rincian Pendapatan -->
+    <div class="border border-slate-200 rounded-xl overflow-hidden">
+      <div class="bg-slate-100 px-4 py-2 font-bold text-slate-700 uppercase">A. Penerimaan / Pendapatan</div>
+      <div class="divide-y divide-slate-100">
+        <div class="flex justify-between px-4 py-2"><span>Upah Pokok / Ritase</span><strong class="tabular-nums">${formatRupiah(s.totalUpahPokok)}</strong></div>
+        <div class="flex justify-between px-4 py-2"><span>Lembur Reguler (${s.totalJamLembur} jam) &amp; Libur Disnaker (${s.totalJamLemburLibur} jam)</span><strong class="text-amber-700 tabular-nums">${formatRupiah(s.totalUangLembur)}</strong></div>
+        <div class="flex justify-between px-4 py-2"><span>Uang Makan (${s.hariMakanNormal} hr @ ${formatRupiah(params.makanNormal)} + ${s.hariMakanLembur} hr lembur @ ${formatRupiah(params.makanLembur)})</span><strong class="tabular-nums">${formatRupiah(s.totalUangMakan)}</strong></div>
+        <div class="flex justify-between px-4 py-2"><span>Uang Transport (${s.hariHadir} hr @ ${formatRupiah(params.transportHadir)})</span><strong class="tabular-nums">${formatRupiah(s.totalUangTransport)}</strong></div>
+        <div class="flex justify-between px-4 py-2"><span>Tunjangan Jabatan</span><strong class="text-indigo-700 tabular-nums">${formatRupiah(s.totalTunjanganJabatan)}</strong></div>
+        <div class="flex justify-between px-4 py-2"><span>Insentif Pengganti UMK</span><strong class="text-emerald-700 tabular-nums">${formatRupiah(s.insentifUMK)}</strong></div>
+        <div class="flex justify-between px-4 py-2.5 bg-slate-50 font-bold text-slate-900"><span>TOTAL PENDAPATAN BRUTO (A)</span><span class="tabular-nums">${formatRupiah(s.grandTotal)}</span></div>
+      </div>
+    </div>
+
+    <!-- Rincian Potongan (Dapat Diedit Sebelum Cetak PDF) -->
+    <div class="border border-rose-200 rounded-xl overflow-hidden">
+      <div class="bg-rose-50 px-4 py-2 font-bold text-rose-900 uppercase flex justify-between items-center">
+        <span>B. Potongan Pajak, BPJS &amp; Lainnya</span>
+        <span class="text-[10px] font-normal text-rose-700 no-print">Nominal potongan dapat diedit langsung sebelum cetak PDF</span>
+      </div>
+      <div class="divide-y divide-slate-100">
+        <div class="flex justify-between items-center px-4 py-2 gap-3">
+          <span>BPJS Kesehatan (${params.bpjsKesPct || 1}%)</span>
+          <input type="number" id="slip-in-bpjs-kes" value="${ded.bpjsKes}" min="0" step="1000" oninput="recalcSlipTotals()" class="w-36 text-right border border-slate-300 rounded px-2 py-1 font-semibold tabular-nums" />
+        </div>
+        <div class="flex justify-between items-center px-4 py-2 gap-3">
+          <span>BPJS Ketenagakerjaan — JHT (${params.bpjsJhtPct || 2}%)</span>
+          <input type="number" id="slip-in-bpjs-jht" value="${ded.bpjsJht}" min="0" step="1000" oninput="recalcSlipTotals()" class="w-36 text-right border border-slate-300 rounded px-2 py-1 font-semibold tabular-nums" />
+        </div>
+        <div class="flex justify-between items-center px-4 py-2 gap-3">
+          <span>BPJS Ketenagakerjaan — JP (${params.bpjsJpPct || 1}%)</span>
+          <input type="number" id="slip-in-bpjs-jp" value="${ded.bpjsJp}" min="0" step="1000" oninput="recalcSlipTotals()" class="w-36 text-right border border-slate-300 rounded px-2 py-1 font-semibold tabular-nums" />
+        </div>
+        <div class="flex justify-between items-center px-4 py-2 gap-3">
+          <span>PPh 21 (Pajak Penghasilan)</span>
+          <input type="number" id="slip-in-pph21" value="${ded.pph21}" min="0" step="1000" oninput="recalcSlipTotals()" class="w-36 text-right border border-slate-300 rounded px-2 py-1 font-semibold tabular-nums" />
+        </div>
+        <div class="flex justify-between items-center px-4 py-2 gap-3">
+          <span>Potongan PPN / Jasa</span>
+          <input type="number" id="slip-in-ppn" value="${ded.ppn}" min="0" step="1000" oninput="recalcSlipTotals()" class="w-36 text-right border border-slate-300 rounded px-2 py-1 font-semibold tabular-nums" />
+        </div>
+        <div class="flex justify-between items-center px-4 py-2 gap-3">
+          <input type="text" id="slip-in-lain-ket" value="${ded.potonganLainKet}" oninput="recalcSlipTotals()" class="flex-1 border border-slate-200 rounded px-2 py-1 text-slate-700" />
+          <input type="number" id="slip-in-lain" value="${ded.potonganLain}" min="0" step="1000" oninput="recalcSlipTotals()" class="w-36 text-right border border-slate-300 rounded px-2 py-1 font-semibold tabular-nums" />
+        </div>
+        <div class="flex justify-between px-4 py-2.5 bg-rose-50/70 font-bold text-rose-900">
+          <span>TOTAL POTONGAN (B)</span>
+          <span id="slip-total-potongan" class="tabular-nums">Rp0</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Take Home Pay -->
+    <div class="flex justify-between items-center px-4 py-3.5 rounded-xl bg-blue-900 text-white text-sm font-bold">
+      <span>TAKE HOME PAY / GAJI BERSIH DITERIMA (A - B)</span>
+      <span id="slip-net-pay" class="text-base tabular-nums">Rp0</span>
+    </div>
+
+    <!-- Kolom Tanda Tangan untuk Cetak PDF -->
+    <div class="grid grid-cols-2 gap-6 pt-6 text-center text-slate-600">
+      <div>
+        <div>Disetujui Oleh,</div>
+        <div class="h-14"></div>
+        <div class="font-semibold text-slate-800 border-t border-slate-300 inline-block px-6 pt-1">HRD / Finance</div>
+      </div>
+      <div>
+        <div>Diterima Oleh,</div>
+        <div class="h-14"></div>
+        <div class="font-semibold text-slate-800 border-t border-slate-300 inline-block px-6 pt-1">${s.nama}</div>
+      </div>
     </div>
   `;
 
+  recalcSlipTotals();
   const modal = document.getElementById("slip-modal");
   modal.classList.remove("hidden");
   modal.classList.add("flex");
 }
 
+function recalcSlipTotals() {
+  if (!activeSlipSummary) return;
+  const bpjsKes = Number(document.getElementById("slip-in-bpjs-kes")?.value || 0);
+  const bpjsJht = Number(document.getElementById("slip-in-bpjs-jht")?.value || 0);
+  const bpjsJp = Number(document.getElementById("slip-in-bpjs-jp")?.value || 0);
+  const pph21 = Number(document.getElementById("slip-in-pph21")?.value || 0);
+  const ppn = Number(document.getElementById("slip-in-ppn")?.value || 0);
+  const potonganLainKet = document.getElementById("slip-in-lain-ket")?.value || "Potongan Lainnya";
+  const potonganLain = Number(document.getElementById("slip-in-lain")?.value || 0);
+
+  slipOverrides[activeSlipSummary.personKey] = {
+    bpjsKes,
+    bpjsJht,
+    bpjsJp,
+    pph21,
+    ppn,
+    potonganLainKet,
+    potonganLain
+  };
+  localStorage.setItem("ap_id_slip_overrides", JSON.stringify(slipOverrides));
+
+  const totalPotongan = bpjsKes + bpjsJht + bpjsJp + pph21 + ppn + potonganLain;
+  const netPay = Math.max(0, activeSlipSummary.grandTotal - totalPotongan);
+
+  document.getElementById("slip-total-potongan").textContent = formatRupiah(totalPotongan);
+  document.getElementById("slip-net-pay").textContent = formatRupiah(netPay);
+}
+
+function printSlipPDF() {
+  document.body.classList.add("printing-slip");
+  setTimeout(() => {
+    window.print();
+    document.body.classList.remove("printing-slip");
+  }, 150);
+}
+
 function closeSlipModal(event) {
   if (event && event.target && event.target.id !== "slip-modal") return;
+  document.body.classList.remove("printing-slip");
   const modal = document.getElementById("slip-modal");
   modal.classList.add("hidden");
   modal.classList.remove("flex");
@@ -664,26 +788,38 @@ function exportRekapExcel() {
   const calculated = filtered.map(calculateSingleRow);
   const summaryList = buildSummaryData(calculated);
 
-  const sheetSummaryData = summaryList.map(s => ({
-    "NIK": s.nik,
-    "Nama": s.nama,
-    "Kategori": s.kategori,
-    "Kota": s.daerah,
-    "UMK / Gaji Pokok Dasar": s.dasarUpah,
-    "Sumber Dasar": s.isManualUmk ? "Manual" : "UMK Kota",
-    "Hari Hadir": s.hariHadir,
-    "Total Izin/Alpha": s.hariIzinAlpha,
-    "Total Ritase": s.totalRitase,
-    "Total Jam Lembur": s.totalJamLembur,
-    "Total Jam Lembur Libur": s.totalJamLemburLibur,
-    "Total Upah Pokok / Ritase": Math.round(s.totalUpahPokok),
-    "Total Uang Lembur": Math.round(s.totalUangLembur),
-    "Total Uang Makan": Math.round(s.totalUangMakan),
-    "Total Uang Transport": Math.round(s.totalUangTransport),
-    "Total Tunjangan Jabatan": Math.round(s.totalTunjanganJabatan),
-    "Insentif Pengganti UMK": Math.round(s.insentifUMK),
-    "GRAND TOTAL DITERIMA": Math.round(s.grandTotal)
-  }));
+  const sheetSummaryData = summaryList.map(s => {
+    const ded = getDefaultSlipDeductions(s);
+    const totPot = ded.bpjsKes + ded.bpjsJht + ded.bpjsJp + ded.pph21 + ded.ppn + ded.potonganLain;
+    return {
+      "NIK": s.nik,
+      "Nama": s.nama,
+      "Kategori": s.kategori,
+      "Kota": s.daerah,
+      "UMK / Gaji Pokok Dasar": s.dasarUpah,
+      "Sumber Dasar": s.isManualUmk ? "Manual" : "UMK Kota",
+      "Hari Hadir": s.hariHadir,
+      "Total Izin/Alpha": s.hariIzinAlpha,
+      "Total Ritase": s.totalRitase,
+      "Total Jam Lembur": s.totalJamLembur,
+      "Total Jam Lembur Libur": s.totalJamLemburLibur,
+      "Total Upah Pokok / Ritase": Math.round(s.totalUpahPokok),
+      "Total Uang Lembur": Math.round(s.totalUangLembur),
+      "Total Uang Makan": Math.round(s.totalUangMakan),
+      "Total Uang Transport": Math.round(s.totalUangTransport),
+      "Total Tunjangan Jabatan": Math.round(s.totalTunjanganJabatan),
+      "Insentif Pengganti UMK": Math.round(s.insentifUMK),
+      "TOTAL PENDAPATAN BRUTO": Math.round(s.grandTotal),
+      "Potongan BPJS Kesehatan": ded.bpjsKes,
+      "Potongan BPJS TK (JHT)": ded.bpjsJht,
+      "Potongan BPJS TK (JP)": ded.bpjsJp,
+      "Potongan PPh 21": ded.pph21,
+      "Potongan PPN": ded.ppn,
+      "Potongan Lainnya": ded.potonganLain,
+      "TOTAL POTONGAN": totPot,
+      "TAKE HOME PAY (BERSIH)": Math.max(0, Math.round(s.grandTotal - totPot))
+    };
+  });
 
   const sheetDetailData = calculated.map(r => ({
     "Tanggal": r.tanggal,
@@ -898,6 +1034,10 @@ function renderSettingPage() {
   document.getElementById("cfg-crew-ritase").value = params.tarifCrewRitase;
   document.getElementById("cfg-insentif").value = params.insentifMitra;
   document.getElementById("cfg-max-izin").value = params.maxIzinInsentif;
+  document.getElementById("cfg-bpjs-kes").value = params.bpjsKesPct ?? 1;
+  document.getElementById("cfg-bpjs-jht").value = params.bpjsJhtPct ?? 2;
+  document.getElementById("cfg-bpjs-jp").value = params.bpjsJpPct ?? 1;
+  document.getElementById("cfg-pph21").value = params.pph21Pct ?? 0;
   document.getElementById("cfg-gas-url").value = params.gasUrl || "";
 
   const listEl = document.getElementById("list-tanggal-merah");
@@ -987,6 +1127,10 @@ function saveGlobalParams() {
   params.tarifCrewRitase = Number(document.getElementById("cfg-crew-ritase").value) || 50000;
   params.insentifMitra = Number(document.getElementById("cfg-insentif").value) || 1500000;
   params.maxIzinInsentif = Number(document.getElementById("cfg-max-izin").value) ?? 3;
+  params.bpjsKesPct = Number(document.getElementById("cfg-bpjs-kes").value) ?? 1;
+  params.bpjsJhtPct = Number(document.getElementById("cfg-bpjs-jht").value) ?? 2;
+  params.bpjsJpPct = Number(document.getElementById("cfg-bpjs-jp").value) ?? 1;
+  params.pph21Pct = Number(document.getElementById("cfg-pph21").value) ?? 0;
 
   localStorage.setItem("ap_id_params", JSON.stringify(params));
   updateKalenderBadge();
@@ -994,7 +1138,7 @@ function saveGlobalParams() {
   previewManualCalc();
   renderAllTables();
   syncSettingsToSheets();
-  alert("Parameter perhitungan berhasil diperbarui!");
+  alert("Parameter perhitungan & tarif potongan berhasil diperbarui!");
 }
 
 function updateSyncBanner() {
