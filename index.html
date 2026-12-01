@@ -7,6 +7,18 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
   <link rel="stylesheet" href="style.css" />
+  <style>
+    @media print {
+      header, #sync-banner, main > section:not(#tab-rekap),
+      #tab-rekap > div:not(#slip-print-container) {
+        display: none !important;
+      }
+      body { background: #fff !important; }
+      #slip-modal { position: static !important; background: none !important; display: block !important; padding: 0 !important; }
+      #slip-modal-box { box-shadow: none !important; border: none !important; max-width: 100% !important; }
+      .no-print { display: none !important; }
+    }
+  </style>
 </head>
 <body class="bg-slate-100 text-slate-800 font-sans">
 
@@ -17,7 +29,7 @@
         <div class="bg-blue-600 p-2 rounded-lg font-bold text-lg">ID</div>
         <div>
           <h1 class="font-bold text-base md:text-lg leading-tight">AutoPayroll & Rekap Absensi Nasional</h1>
-          <p class="text-xs text-slate-400">PKWT/PKWTT (/21 Hari) • Mitra Kerja (12j + 50k/j) • Mitra Crew (50k/rit) • Insentif 1,5jt (Max 3 Izin)</p>
+          <p class="text-xs text-slate-400">PKWT/PKWTT (/21 Hari) • Mitra Kerja (12j + 50k/j) • Mitra Crew (50k/rit) • Struktural & Officer (Kalender + Disnaker)</p>
         </div>
       </div>
       <div class="flex flex-wrap gap-2 text-sm">
@@ -30,11 +42,18 @@
 
   <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
 
-    <!-- Status Cloud Sync -->
-    <div id="sync-banner" class="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-      <div class="flex items-center gap-2">
-        <span id="sync-dot" class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
-        <span id="sync-text" class="text-slate-600 font-medium">Mode Lokal Browser (Hubungkan URL Google Apps Script di menu Setting untuk sync Google Sheets)</span>
+    <!-- Status Cloud Sync & Periode Kalender -->
+    <div id="sync-banner" class="bg-white border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="flex items-center gap-2">
+          <span id="sync-dot" class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+          <span id="sync-text" class="text-slate-600 font-medium">Mode Lokal Browser (Hubungkan URL Google Apps Script di menu Setting untuk sync Google Sheets)</span>
+        </div>
+        <div class="flex items-center gap-1.5 border-l border-slate-200 pl-3">
+          <label for="periode-bulan" class="font-semibold text-slate-600">Periode:</label>
+          <input type="month" id="periode-bulan" onchange="onPeriodeChange()" class="border border-slate-300 rounded px-2 py-1 text-xs font-semibold text-slate-700" />
+          <span id="kalender-info-badge" class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-semibold">0 Hari Kerja</span>
+        </div>
       </div>
       <div class="flex flex-wrap gap-2">
         <button onclick="downloadTemplateExcel()" class="text-blue-600 hover:underline font-semibold">⬇ Download Template Excel</button>
@@ -58,6 +77,8 @@
             <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">Filter Kategori</label>
             <select id="filter-kategori" onchange="renderAllTables()" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
               <option value="ALL">Semua Kategori</option>
+              <option value="Struktural">Struktural</option>
+              <option value="Officer">Officer</option>
               <option value="PKWT">PKWT</option>
               <option value="PKWTT">PKWTT</option>
               <option value="Mitra Kerja">Mitra Kerja</option>
@@ -93,14 +114,14 @@
           <p class="text-xs text-slate-400 mt-1" id="kpi-personil">0 Personil Terdaftar</p>
         </div>
         <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
-          <p class="text-xs text-slate-500 font-semibold uppercase">Total Upah Pokok / Ritase</p>
+          <p class="text-xs text-slate-500 font-semibold uppercase">Pokok + Makan + Transport + Tunj.</p>
           <p class="text-2xl font-bold text-blue-600 mt-1 tabular-nums" id="kpi-pokok">Rp0</p>
-          <p class="text-xs text-slate-400 mt-1">Harian UMK (/21) / Mitra / Ritase</p>
+          <p class="text-xs text-slate-400 mt-1" id="kpi-makan-trans">Makan 20k/40k • Trans 25k/hr</p>
         </div>
         <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
           <p class="text-xs text-slate-500 font-semibold uppercase">Total Uang Lembur</p>
           <p class="text-2xl font-bold text-amber-600 mt-1 tabular-nums" id="kpi-lembur">Rp0</p>
-          <p class="text-xs text-slate-400 mt-1">PKWT/PKWTT (>9j) & Mitra (>12j)</p>
+          <p class="text-xs text-slate-400 mt-1">Reguler & Tanggal Merah (Disnaker)</p>
         </div>
         <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
           <p class="text-xs text-slate-500 font-semibold uppercase">Grand Total Dibayarkan</p>
@@ -114,7 +135,7 @@
         <div class="border-b border-slate-200 px-5 pt-3 flex items-center justify-between flex-wrap gap-2 bg-slate-50">
           <div class="flex gap-4">
             <button onclick="switchSubView('summary')" id="sub-btn-summary" class="pb-3 text-sm font-bold border-b-2 border-blue-600 text-blue-600">
-              Rekap Bulanan per Personil (Payroll + Insentif)
+              Rekap Bulanan per Personil (Payroll + Tunjangan + Slip Gaji)
             </button>
             <button onclick="switchSubView('detail')" id="sub-btn-detail" class="pb-3 text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700">
               Log Detail Absensi Harian
@@ -131,14 +152,17 @@
                 <th class="py-3 px-3">NIK</th>
                 <th class="py-3 px-3">Nama</th>
                 <th class="py-3 px-3">Kategori</th>
-                <th class="py-3 px-3">Kota / UMK</th>
+                <th class="py-3 px-3">Kota / Dasar UMK</th>
                 <th class="py-3 px-3 text-center">Hadir</th>
                 <th class="py-3 px-3 text-center">Izin/Alpha</th>
-                <th class="py-3 px-3 text-center">Ritase / Jam OT</th>
-                <th class="py-3 px-3 text-right">Upah Pokok/Ritase</th>
-                <th class="py-3 px-3 text-right">Total Lembur</th>
-                <th class="py-3 px-3 text-right">Insentif UMK</th>
+                <th class="py-3 px-3 text-center">Rit / OT / Libur</th>
+                <th class="py-3 px-3 text-right">Pokok / Ritase</th>
+                <th class="py-3 px-3 text-right">Lembur</th>
+                <th class="py-3 px-3 text-right">Makan & Trans</th>
+                <th class="py-3 px-3 text-right">Tunj. Jabatan</th>
+                <th class="py-3 px-3 text-right">Insentif</th>
                 <th class="py-3 px-3 text-right font-bold bg-blue-50 text-blue-900">Total Diterima</th>
+                <th class="py-3 px-3 text-center">Slip</th>
               </tr>
             </thead>
             <tbody id="tbody-summary" class="divide-y divide-slate-100"></tbody>
@@ -168,19 +192,36 @@
           <div id="detail-pagination" class="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs"></div>
         </div>
       </div>
+
+      <!-- Modal Slip Gaji -->
+      <div id="slip-modal" onclick="closeSlipModal(event)" class="fixed inset-0 bg-slate-900/60 z-50 hidden items-center justify-center p-4">
+        <div id="slip-modal-box" onclick="event.stopPropagation()" class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div class="flex items-start justify-between border-b border-slate-200 pb-3">
+            <div>
+              <h3 class="text-lg font-bold text-slate-900">SLIP GAJI KARYAWAN / MITRA</h3>
+              <p id="slip-periode-text" class="text-xs text-slate-500 mt-0.5"></p>
+            </div>
+            <div class="flex gap-2 no-print">
+              <button onclick="window.print()" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold px-3 py-1.5 rounded-lg">Cetak / PDF</button>
+              <button onclick="closeSlipModal()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold px-3 py-1.5 rounded-lg">Tutup</button>
+            </div>
+          </div>
+          <div id="slip-body" class="space-y-3 text-xs"></div>
+        </div>
+      </div>
     </section>
 
     <!-- ==================== TAB 2: INPUT ABSEN HARIAN ==================== -->
     <section id="tab-input" class="hidden">
-      <div class="max-w-2xl mx-auto bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+      <div class="max-w-3xl mx-auto bg-white rounded-xl shadow-sm border border-slate-200 p-6">
         <h2 class="text-lg font-bold text-slate-800 mb-1">Input Absensi Harian / Koreksi Manual</h2>
-        <p class="text-xs text-slate-500 mb-5">Nominal upah harian dan lembur otomatis dihitung sesuai kota dan kategori pekerja.</p>
+        <p class="text-xs text-slate-500 mb-5">Mendukung UMK/gaji pokok manual struktural, tunjangan jabatan, uang makan 20k/40k, uang transport 25k/hadir, dan lembur tanggal merah Disnaker.</p>
 
         <form onsubmit="submitManualAbsen(event)" class="space-y-4">
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label class="block text-xs font-semibold text-slate-600 mb-1">NIK / ID Karyawan</label>
-              <input type="text" id="in-nik" required placeholder="Contoh: SBY-001" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+              <input type="text" id="in-nik" required placeholder="Contoh: STR-001" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-600 mb-1">Nama Lengkap</label>
@@ -192,6 +233,8 @@
             <div>
               <label class="block text-xs font-semibold text-slate-600 mb-1">Kategori</label>
               <select id="in-kategori" onchange="toggleInputFields(); previewManualCalc()" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
+                <option value="Struktural">Struktural</option>
+                <option value="Officer">Officer</option>
                 <option value="PKWT">PKWT</option>
                 <option value="PKWTT">PKWTT</option>
                 <option value="Mitra Kerja">Mitra Kerja</option>
@@ -204,11 +247,19 @@
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-600 mb-1">Tanggal</label>
-              <input type="date" id="in-tanggal" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+              <input type="date" id="in-tanggal" required onchange="previewManualCalc()" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
             </div>
           </div>
 
-          <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">UMK / Gaji Pokok Manual (Rp)</label>
+              <input type="number" id="in-umk-manual" min="0" step="1" placeholder="Kosongkan jika pakai UMK kota" onchange="previewManualCalc()" onkeyup="previewManualCalc()" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Tunjangan Jabatan (Rp)</label>
+              <input type="number" id="in-tunj-jabatan" min="0" step="1" value="0" onchange="previewManualCalc()" onkeyup="previewManualCalc()" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            </div>
             <div>
               <label class="block text-xs font-semibold text-slate-600 mb-1">Status Kehadiran</label>
               <select id="in-status" onchange="previewManualCalc()" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm bg-white">
@@ -218,6 +269,9 @@
                 <option value="Alpha">Alpha</option>
               </select>
             </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div id="wrap-in">
               <label class="block text-xs font-semibold text-slate-600 mb-1">Jam In</label>
               <input type="time" id="in-jamin" value="08:00" onchange="previewManualCalc()" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm" />
@@ -232,9 +286,25 @@
             </div>
           </div>
 
+          <!-- Panel Lembur Tanggal Merah Disnaker untuk Struktural & Officer -->
+          <div id="wrap-libur-disnaker" class="bg-amber-50 border border-amber-200 rounded-lg p-4 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-bold text-amber-900">Kalender & Lembur Tanggal Merah (Disnaker: 2x, 3x, 4x per 1/173)</span>
+              <span id="status-tanggal-form" class="text-[11px] font-semibold text-amber-800"></span>
+            </div>
+            <label class="flex items-center gap-2 text-xs font-medium text-amber-900 cursor-pointer">
+              <input type="checkbox" id="in-masuk-libur" onchange="previewManualCalc()" class="rounded border-amber-400" />
+              <span>Masuk kerja pada hari libur kalender (Sabtu / Minggu / Tanggal Merah)</span>
+            </label>
+            <div class="flex items-center gap-3 text-xs">
+              <label class="font-semibold text-amber-900">Jam Lembur Hari Libur (bisa diedit):</label>
+              <input type="number" id="in-jam-libur" min="0" max="24" step="0.5" value="8" onchange="previewManualCalc()" onkeyup="previewManualCalc()" class="w-24 border border-amber-300 rounded px-2 py-1 bg-white" />
+            </div>
+          </div>
+
           <div class="bg-blue-50 border border-blue-200 rounded-lg p-4 text-xs space-y-1">
             <div class="font-bold text-blue-900">Simulasi Otomatis Hari Ini:</div>
-            <div id="manual-preview-text" class="text-blue-800">Durasi: 0 jam | Lembur: 0 jam | Upah Harian: Rp0 | Uang Lembur: Rp0 | Subtotal: Rp0</div>
+            <div id="manual-preview-text" class="text-blue-800">Durasi: 0 jam | Lembur: 0 jam | Upah Harian: Rp0 | Uang Lembur: Rp0 | Makan & Transport: Rp0 | Subtotal: Rp0</div>
           </div>
 
           <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 rounded-lg text-sm shadow transition">
@@ -257,8 +327,8 @@
           <p class="text-xs text-slate-500 mb-4">Tambah, edit nominal, atau hapus kota operasional sesuai cabang perusahaan Anda.</p>
 
           <form onsubmit="addOrUpdateUMK(event)" class="flex flex-wrap sm:flex-nowrap gap-2 mb-4">
-            <input type="text" id="set-daerah-nama" required placeholder="Nama Kota (mis: Kota Surabaya)" class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm" />
-            <input type="number" id="set-daerah-umk" required placeholder="Nominal UMK" class="w-full sm:w-40 border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            <input type="text" id="set-daerah-nama" required placeholder="Nama Kota (mis: Kota Cilegon)" class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-sm" />
+            <input type="number" id="set-daerah-umk" required placeholder="Nominal UMK (angka saja)" class="w-full sm:w-44 border border-slate-300 rounded-lg px-3 py-2 text-sm" />
             <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-4 py-2 rounded-lg text-sm">Simpan</button>
           </form>
 
@@ -278,10 +348,10 @@
           </div>
         </div>
 
-        <!-- Parameter Aturan Mitra & Google Sheets -->
+        <!-- Parameter Aturan Mitra, Tunjangan, Kalender & Google Sheets -->
         <div class="space-y-6">
           <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-4">
-            <h2 class="text-base font-bold text-slate-800">Parameter Aturan Kerja & Mitra</h2>
+            <h2 class="text-base font-bold text-slate-800">Parameter Aturan Kerja, Tunjangan & Kalender</h2>
             <div class="grid grid-cols-2 gap-3 text-xs">
               <div>
                 <label class="block font-semibold text-slate-600 mb-1">Pembagi Hari PKWT/PKWTT</label>
@@ -290,6 +360,25 @@
               <div>
                 <label class="block font-semibold text-slate-600 mb-1">Jam Normal PKWT/PKWTT</label>
                 <input type="number" id="cfg-jam-pkwt" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              </div>
+              <div>
+                <label class="block font-semibold text-slate-600 mb-1">Uang Makan Normal / Hadir (Rp)</label>
+                <input type="number" id="cfg-makan-normal" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              </div>
+              <div>
+                <label class="block font-semibold text-slate-600 mb-1">Uang Makan Lembur (&gt;9j) / Hadir (Rp)</label>
+                <input type="number" id="cfg-makan-lembur" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              </div>
+              <div>
+                <label class="block font-semibold text-slate-600 mb-1">Uang Transport / Hadir (Rp)</label>
+                <input type="number" id="cfg-transport-hadir" class="w-full border border-slate-300 rounded-lg px-3 py-2" />
+              </div>
+              <div>
+                <label class="block font-semibold text-slate-600 mb-1">Pola Libur Disnaker (Hari/Minggu)</label>
+                <select id="cfg-pola-disnaker" class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white">
+                  <option value="6">6 Hari Kerja (2x, 3x, 4x)</option>
+                  <option value="5">5 Hari Kerja (2x, 3x, 4x)</option>
+                </select>
               </div>
               <div>
                 <label class="block font-semibold text-slate-600 mb-1">Tarif Harian Mitra Kerja (Rp)</label>
@@ -319,6 +408,18 @@
             <button onclick="saveGlobalParams()" class="w-full bg-slate-800 hover:bg-slate-900 text-white font-semibold py-2 rounded-lg text-sm">
               Simpan Perubahan Parameter
             </button>
+          </div>
+
+          <!-- Daftar Tanggal Merah / Libur Nasional -->
+          <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-3">
+            <h2 class="text-base font-bold text-slate-800">Tanggal Merah / Libur Nasional (Struktural & Officer)</h2>
+            <p class="text-xs text-slate-500">Sabtu & Minggu otomatis libur; tambahkan tanggal merah nasional di sini agar otomatis terdeteksi libur.</p>
+            <div class="flex flex-wrap sm:flex-nowrap gap-2">
+              <input type="date" id="set-libur-tgl" class="border border-slate-300 rounded-lg px-3 py-2 text-xs" />
+              <input type="text" id="set-libur-ket" placeholder="Keterangan (mis: Natal / Tahun Baru)" class="flex-1 border border-slate-300 rounded-lg px-3 py-2 text-xs" />
+              <button onclick="addTanggalMerah()" class="bg-amber-600 hover:bg-amber-700 text-white font-semibold px-3 py-2 rounded-lg text-xs">Tambah</button>
+            </div>
+            <div id="list-tanggal-merah" class="space-y-1.5 text-xs max-h-40 overflow-y-auto pt-1"></div>
           </div>
 
           <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 space-y-3">
